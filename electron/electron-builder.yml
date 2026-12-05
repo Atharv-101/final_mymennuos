@@ -1,0 +1,32 @@
+appId: in.athinnovations.mymenuos
+productName: MyMenuOS
+copyright: Copyright © 2026 ATH Innovations
+directories:
+  output: release
+files:
+  - dist/**/*
+  - server.ts
+  - server/**/*
+  - electron/**/*
+  - public/**/*
+  - package.json
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: public/pwa-512x512.png
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  runAfterFinish: true
+mac:
+  category: public.app-category.business
+  target:
+    - dmg
+    - zip
+  icon: public/pwa-512x512.png
+publish:
+  provider: generic
+  url: https://releases.athinnovations.in/mymenuos/

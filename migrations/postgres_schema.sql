@@ -1,6 +1,15 @@
--- MyMenuOS Cloud PostgreSQL Schema (Multi-Tenant Cloud Synchronization Target)
--- Matches the offline-first local SQLite WAL schema with idempotent sync keys.
+-- MyMenuOS Supabase PostgreSQL Schema
+-- 100% AI-Free, Supabase-Only Cloud Database Schema
+-- Run once in the Supabase SQL Editor (or auto-initialized by the local Node server).
 
+-- 1. Static / Browser-Direct Supabase Snapshot Store (used by Netlify + Supabase deployments)
+CREATE TABLE IF NOT EXISTS mymenuos_snapshots (
+  id TEXT PRIMARY KEY,
+  state JSONB NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 2. Relational Multi-Tenant Tables (used by Local Server <-> Supabase sync)
 CREATE TABLE IF NOT EXISTS restaurants (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
@@ -85,4 +94,3 @@ CREATE TABLE IF NOT EXISTS saved_reports_cloud (
 );
 
 CREATE INDEX IF NOT EXISTS idx_saved_reports_cloud_tenant ON saved_reports_cloud(restaurant_id, created_at DESC);
-

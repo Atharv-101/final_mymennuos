@@ -34,12 +34,12 @@ export function LoginPanel({ onLogin, onOpenCustomerQr }: Props) {
   const [qrTables, setQrTables] = useState<{ code: string; name: string; status: string; active_session_token: string | null }[]>([]);
 
   useEffect(() => {
-    apiFetch<{ accounts: DemoAccount[] }>('/api/auth/demo-accounts')
-      .then((res) => setDemoAccounts(res.accounts))
-      .catch(() => {});
-    apiFetch<{ tables: { code: string; name: string; status: string; active_session_token: string | null }[] }>('/api/qr/tables-public')
-      .then((res) => setQrTables(res.tables))
-      .catch(() => {});
+    apiFetch<{ accounts?: DemoAccount[] }>('/api/auth/demo-accounts')
+      .then((res) => setDemoAccounts(Array.isArray(res?.accounts) ? res.accounts : []))
+      .catch(() => setDemoAccounts([]));
+    apiFetch<{ tables?: { code: string; name: string; status: string; active_session_token: string | null }[] }>('/api/qr/tables-public')
+      .then((res) => setQrTables(Array.isArray(res?.tables) ? res.tables : []))
+      .catch(() => setQrTables([]));
   }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {

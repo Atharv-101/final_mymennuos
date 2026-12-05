@@ -10,20 +10,36 @@ let pgSchemaInitialized = false;
 let syncInFlight = false;
 let syncTimer: ReturnType<typeof setInterval> | null = null;
 
-function getPostgresConfig(): { enabled: boolean; connectionString?: string; host?: string; port?: number; database?: string; user?: string; password?: string; ssl?: boolean | { rejectUnauthorized: boolean } } {
-  const url = (process.env.DATABASE_URL || process.env.CLOUD_POSTGRES_URL || '').trim();
-  const sslEnabled = process.env.CLOUD_POSTGRES_SSL === 'true';
-  const ssl = sslEnabled ? { rejectUnauthorized: false } : undefined;
+function getSupabasePostgresConfig(): {
+  enabled: boolean;
+  connectionString?: string;
+  host?: string;
+  port?: number;
+  database?: string;
+  user?: string;
+  password?: string;
+  ssl?: boolean | { rejectUnauthorized: boolean };
+} {
+  const url = (
+    process.env.SUPABASE_DB_URL ||
+    process.env.DATABASE_URL ||
+    ''
+  ).trim();
+
+  const explicitSsl = process.env.SUPABASE_DB_SSL;
+  const isSupabaseHost = /supabase\.(co|com)/i.test(url) || /supabase\.(co|com)/i.test(process.env.SUPABASE_DB_HOST || '');
+  const useSsl = explicitSsl ? explicitSsl === 'true' : isSupabaseHost;
+  const ssl = useSsl ? { rejectUnauthorized: false } : undefined;
 
   if (url && /^postgres(ql)?:\/\//i.test(url)) {
     return { enabled: true, connectionString: url, ssl };
   }
 
-  const host = (process.env.CLOUD_POSTGRES_HOST || '').trim();
-  const database = (process.env.CLOUD_POSTGRES_DB || '').trim();
-  const user = (process.env.CLOUD_POSTGRES_USER || '').trim();
-  const password = process.env.CLOUD_POSTGRES_PASSWORD || '';
-  const port = Number(process.env.CLOUD_POSTGRES_PORT || 5432);
+  const host = (process.env.SUPABASE_DB_HOST || '').trim();
+  const database = (process.env.SUPABASE_DB_NAME || 'postgres').trim();
+  const user = (process.env.SUPABASE_DB_USER || '').trim();
+  const password = process.env.SUPABASE_DB_PASSWORD || '';
+  const port = Number(process.env.SUPABASE_DB_PORT || 5432);
 
   if (host && database && user) {
     return { enabled: true, host, port, database, user, password, ssl };
@@ -32,22 +48,15 @@ function getPostgresConfig(): { enabled: boolean; connectionString?: string; hos
   return { enabled: false };
 }
 
-function getHttpSyncUrl(): string {
-  return (process.env.CLOUD_SYNC_URL || '').trim();
-}
-
-function isCloudSyncConfigured(): { configured: boolean; mode: 'postgres' | 'http' | 'offline_only' } {
-  if (getPostgresConfig().enabled) {
-    return { configured: true, mode: 'postgres' };
-  }
-  if (getHttpSyncUrl().length > 0) {
-    return { configured: true, mode: 'http' };
+function isSupabaseSyncConfigured(): { configured: boolean; mode: 'supabase' | 'offline_only' } {
+  if (getSupabasePostgresConfig().enabled) {
+    return { configured: true, mode: 'supabase' };
   }
   return { configured: false, mode: 'offline_only' };
 }
 
 function getOrCreatePgPool(): Pool | null {
-  const cfg = getPostgresConfig();
+  const cfg = getSupabasePostgresConfig();
   if (!cfg.enabled) return null;
   if (!pgPool) {
     pgPool = new Pool({
@@ -62,7 +71,7 @@ function getOrCreatePgPool(): Pool | null {
       connectionTimeoutMillis: 5000,
       idleTimeoutMillis: 30000,
     });
-    // Never crash local restaurant server if cloud PostgreSQL drops mid-idle
+    // Never crash local restaurant server if Supabase connection drops mid-idle
     pgPool.on('error', () => {
       pgSchemaInitialized = false;
     });
@@ -70,7 +79,7 @@ function getOrCreatePgPool(): Pool | null {
   return pgPool;
 }
 
-async function ensurePostgresSchema(pool: Pool): Promise<void> {
+async function ensureSupabaseSchema(pool: Pool): Promise<void> {
   if (pgSchemaInitialized) return;
   const schemaPath = path.resolve(process.cwd(), 'migrations', 'postgres_schema.sql');
   if (fs.existsSync(schemaPath)) {
@@ -148,7 +157,7 @@ export function getSyncStatus(restaurantId?: string | null) {
     )
     .get(...args) as { pending: number | null; synced: number | null; failed: number | null; last_synced_at: string | null };
 
-  const target = isCloudSyncConfigured();
+  const target = isSupabaseSyncConfigured();
   const walMode = db.pragma('journal_mode', { simple: true });
   const port = Number(process.env.PORT || 3000);
 
@@ -158,11 +167,9 @@ export function getSyncStatus(restaurantId?: string | null) {
     cloudConfigured: target.configured,
     syncMode: target.mode,
     cloudTarget:
-      target.mode === 'postgres'
-        ? 'PostgreSQL Cloud Sync (Server-Side Credentials)'
-        : target.mode === 'http'
-          ? 'Configured Cloud Sync Endpoint'
-          : 'Offline-First Local Mode (Optional PostgreSQL vars not configured)',
+      target.mode === 'supabase'
+        ? 'Supabase PostgreSQL (Server-Side Sync)'
+        : 'Offline-First Local Mode (Optional Supabase not configured)',
     localNetworkUrls: getLocalNetworkUrls(port),
     pendingCount: counts?.pending || 0,
     syncedCount: counts?.synced || 0,
@@ -172,11 +179,11 @@ export function getSyncStatus(restaurantId?: string | null) {
 }
 
 /**
- * Synchronizes local SQLite WAL outbox events to PostgreSQL (if configured) or HTTP webhook.
+ * Synchronizes local SQLite WAL outbox events directly to Supabase PostgreSQL.
  * Strictly idempotent: uses ON CONFLICT guards so orders, bills, and reports are never duplicated,
  * and never triggers local KOT re-printing during synchronization.
  */
-async function syncBatchToPostgres(
+async function syncBatchToSupabase(
   rows: {
     id: string;
     restaurant_id: string | null;
@@ -188,22 +195,21 @@ async function syncBatchToPostgres(
 ): Promise<{ syncedIds: string[]; failedIds: string[]; error?: string }> {
   const pool = getOrCreatePgPool();
   if (!pool) {
-    return { syncedIds: [], failedIds: [], error: 'PostgreSQL not configured' };
+    return { syncedIds: [], failedIds: [], error: 'Supabase PostgreSQL not configured' };
   }
 
   const syncedIds: string[] = [];
   const failedIds: string[] = [];
 
   try {
-    await ensurePostgresSchema(pool);
+    await ensureSupabaseSchema(pool);
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'PostgreSQL unreachable';
+    const msg = err instanceof Error ? err.message : 'Supabase unreachable';
     return { syncedIds: [], failedIds: rows.map((r) => r.id), error: msg };
   }
 
   const client = await pool.connect();
   try {
-    // 1. Ensure referenced restaurants & branches exist idempotently in PostgreSQL
     const restaurants = db.prepare(`SELECT * FROM restaurants`).all() as Record<string, unknown>[];
     for (const r of restaurants) {
       await client.query(
@@ -255,7 +261,6 @@ async function syncBatchToPostgres(
       );
     }
 
-    // 2. Replicate each outbox event idempotently (no duplicate orders, bills, or reports)
     for (const row of rows) {
       try {
         await client.query('BEGIN');
@@ -349,7 +354,7 @@ async function syncBatchToPostgres(
     }
     return { syncedIds, failedIds };
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'PostgreSQL sync error';
+    const msg = err instanceof Error ? err.message : 'Supabase sync error';
     return { syncedIds, failedIds: rows.filter((r) => !syncedIds.includes(r.id)).map((r) => r.id), error: msg };
   } finally {
     client.release();
@@ -362,15 +367,15 @@ export async function runCloudSync(restaurantId?: string | null): Promise<{
   message: string;
 }> {
   if (syncInFlight) {
-    return { synced: 0, failed: 0, message: 'Cloud synchronization already in progress.' };
+    return { synced: 0, failed: 0, message: 'Supabase synchronization already in progress.' };
   }
 
-  const target = isCloudSyncConfigured();
+  const target = isSupabaseSyncConfigured();
   if (!target.configured) {
     return {
       synced: 0,
       failed: 0,
-      message: 'Running in Offline-First Local Mode (no cloud PostgreSQL credentials configured). All orders, bills, KOTs, and reports remain safely persisted in local SQLite WAL.',
+      message: 'Running in Offline-First Local Mode (Supabase not configured yet). All orders, bills, KOTs, and reports remain safely persisted locally in SQLite WAL.',
     };
   }
 
@@ -386,76 +391,32 @@ export async function runCloudSync(restaurantId?: string | null): Promise<{
   }[];
 
   if (rows.length === 0) {
-    return { synced: 0, failed: 0, message: 'All local transactions are already synchronized.' };
+    return { synced: 0, failed: 0, message: 'All local transactions are already synchronized with Supabase.' };
   }
 
   syncInFlight = true;
   try {
-    if (target.mode === 'postgres') {
-      const result = await syncBatchToPostgres(rows);
-      const markSynced = db.prepare(`UPDATE sync_outbox SET status = 'synced', attempts = attempts + 1, synced_at = datetime('now') WHERE id = ?`);
-      const markFailed = db.prepare(`UPDATE sync_outbox SET status = 'failed', attempts = attempts + 1 WHERE id = ?`);
-      const tx = db.transaction(() => {
-        for (const id of result.syncedIds) markSynced.run(id);
-        for (const id of result.failedIds) markFailed.run(id);
-      });
-      tx();
+    const result = await syncBatchToSupabase(rows);
+    const markSynced = db.prepare(`UPDATE sync_outbox SET status = 'synced', attempts = attempts + 1, synced_at = datetime('now') WHERE id = ?`);
+    const markFailed = db.prepare(`UPDATE sync_outbox SET status = 'failed', attempts = attempts + 1 WHERE id = ?`);
+    const tx = db.transaction(() => {
+      for (const id of result.syncedIds) markSynced.run(id);
+      for (const id of result.failedIds) markFailed.run(id);
+    });
+    tx();
 
-      if (result.error && result.syncedIds.length === 0) {
-        return {
-          synced: 0,
-          failed: result.failedIds.length,
-          message: `Cloud PostgreSQL unreachable (${result.error}). Deferred safely; local POS continues offline.`,
-        };
-      }
+    if (result.error && result.syncedIds.length === 0) {
       return {
-        synced: result.syncedIds.length,
+        synced: 0,
         failed: result.failedIds.length,
-        message: `Synchronized ${result.syncedIds.length} records to PostgreSQL (${result.failedIds.length} deferred).`,
+        message: `Supabase unreachable (${result.error}). Deferred safely; local POS continues offline.`,
       };
     }
-
-    // Fallback: Optional HTTP Cloud Sync Webhook
-    const cloudUrl = getHttpSyncUrl();
-    let parsedUrl: URL;
-    try {
-      parsedUrl = new URL(cloudUrl);
-      if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
-        throw new Error('Invalid sync protocol');
-      }
-      const host = parsedUrl.hostname.toLowerCase();
-      if (host === '169.254.169.254' || host === 'localhost' || host === '127.0.0.1') {
-        throw new Error('Disallowed sync host');
-      }
-    } catch {
-      return { synced: 0, failed: 0, message: 'Invalid CLOUD_SYNC_URL configuration.' };
-    }
-
-    try {
-      const resp = await fetch(parsedUrl.toString(), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ events: rows }),
-        signal: AbortSignal.timeout(8000),
-      });
-      if (!resp.ok) {
-        throw new Error(`HTTP ${resp.status}`);
-      }
-      const markSynced = db.prepare(`UPDATE sync_outbox SET status = 'synced', attempts = attempts + 1, synced_at = datetime('now') WHERE id = ?`);
-      const tx = db.transaction(() => {
-        for (const r of rows) markSynced.run(r.id);
-      });
-      tx();
-      return { synced: rows.length, failed: 0, message: `Synchronized ${rows.length} events to cloud.` };
-    } catch (err: unknown) {
-      const markFailed = db.prepare(`UPDATE sync_outbox SET status = 'failed', attempts = attempts + 1 WHERE id = ?`);
-      const tx = db.transaction(() => {
-        for (const r of rows) markFailed.run(r.id);
-      });
-      tx();
-      const msg = err instanceof Error ? err.message : 'Network unavailable';
-      return { synced: 0, failed: rows.length, message: `Cloud sync deferred (${msg}). Local operations unaffected.` };
-    }
+    return {
+      synced: result.syncedIds.length,
+      failed: result.failedIds.length,
+      message: `Synchronized ${result.syncedIds.length} records to Supabase (${result.failedIds.length} deferred).`,
+    };
   } finally {
     syncInFlight = false;
   }
@@ -463,14 +424,14 @@ export async function runCloudSync(restaurantId?: string | null): Promise<{
 
 /**
  * Starts a non-blocking background sync loop that automatically synchronizes
- * pending SQLite outbox records with PostgreSQL whenever internet connectivity returns.
- * Does nothing when cloud credentials are not configured.
+ * pending SQLite outbox records with Supabase whenever internet connectivity returns.
+ * Does nothing when Supabase credentials are not configured.
  */
 export function startBackgroundSyncWorker(): void {
   if (syncTimer) return;
-  const intervalMs = Math.max(10_000, Number(process.env.CLOUD_SYNC_INTERVAL_MS || 30_000));
+  const intervalMs = Math.max(10_000, Number(process.env.SUPABASE_SYNC_INTERVAL_MS || 30_000));
   syncTimer = setInterval(() => {
-    if (!isCloudSyncConfigured().configured) return;
+    if (!isSupabaseSyncConfigured().configured) return;
     runCloudSync(null).catch(() => {
       // Silently stay in offline mode; retry on next interval
     });

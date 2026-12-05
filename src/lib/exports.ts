@@ -1,6 +1,3 @@
-import { jsPDF } from 'jspdf';
-import autoTable from 'jspdf-autotable';
-import * as XLSX from 'xlsx';
 import type { InvoiceRecord } from '../types/index.ts';
 
 export function exportRowsToCSV(filename: string, headers: string[], rows: (string | number)[][]): void {
@@ -24,7 +21,11 @@ export function exportRowsToCSV(filename: string, headers: string[], rows: (stri
   URL.revokeObjectURL(url);
 }
 
-export function exportRowsToExcel(filename: string, sheets: { name: string; rows: Record<string, string | number>[] }[]): void {
+export async function exportRowsToExcel(
+  filename: string,
+  sheets: { name: string; rows: Record<string, string | number>[] }[]
+): Promise<void> {
+  const XLSX = await import('xlsx');
   const wb = XLSX.utils.book_new();
   for (const s of sheets) {
     const ws = XLSX.utils.json_to_sheet(s.rows.length > 0 ? s.rows : [{ Notice: 'No records in selected range' }]);
@@ -33,7 +34,7 @@ export function exportRowsToExcel(filename: string, sheets: { name: string; rows
   XLSX.writeFile(wb, filename.endsWith('.xlsx') ? filename : `${filename}.xlsx`);
 }
 
-export function exportReportToPDF(params: {
+export async function exportReportToPDF(params: {
   title: string;
   subtitle: string;
   kpis: { label: string; value: string }[];
@@ -41,7 +42,10 @@ export function exportReportToPDF(params: {
   headers: string[];
   rows: (string | number)[][];
   filename: string;
-}): void {
+}): Promise<void> {
+  const [{ jsPDF }, autoTableMod] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
+  const autoTable = autoTableMod.default;
+
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   doc.setFontSize(15);
   doc.text('MyMenuOS - Powered by ATH Innovations (athinnovations.in)', 14, 16);
@@ -75,7 +79,10 @@ export function exportReportToPDF(params: {
   doc.save(params.filename.endsWith('.pdf') ? params.filename : `${params.filename}.pdf`);
 }
 
-export function exportInvoicePDF(invoice: InvoiceRecord, restaurantName = 'Spice Route Kitchen'): void {
+export async function exportInvoicePDF(invoice: InvoiceRecord, restaurantName = 'Spice Route Kitchen'): Promise<void> {
+  const [{ jsPDF }, autoTableMod] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
+  const autoTable = autoTableMod.default;
+
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: [80, 180] });
   doc.setFontSize(11);
   doc.text(restaurantName, 40, 10, { align: 'center' });

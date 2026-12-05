@@ -1,23 +1,32 @@
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { Shell } from './components/Shell.tsx';
 import { apiFetch, setAuthToken } from './lib/api.ts';
 import { getSocket } from './lib/socket.ts';
-import { CaptainPanel } from './panels/CaptainPanel.tsx';
-import { CashierPOSPanel } from './panels/CashierPOSPanel.tsx';
-import { CustomerQRPanel } from './panels/CustomerQRPanel.tsx';
-import { InventoryPanel } from './panels/InventoryPanel.tsx';
-import { KitchenKDSPanel } from './panels/KitchenKDSPanel.tsx';
 import { LoginPanel } from './panels/LoginPanel.tsx';
-import { OwnerAdminPanel } from './panels/OwnerAdminPanel.tsx';
-import { ReportsPanel } from './panels/ReportsPanel.tsx';
-import { SuperAdminPanel } from './panels/SuperAdminPanel.tsx';
 import type { Branch, LangCode, PanelKey, StaffUser } from './types/index.ts';
+
+const CaptainPanel = lazy(() => import('./panels/CaptainPanel.tsx').then((m) => ({ default: m.CaptainPanel })));
+const CashierPOSPanel = lazy(() => import('./panels/CashierPOSPanel.tsx').then((m) => ({ default: m.CashierPOSPanel })));
+const CustomerQRPanel = lazy(() => import('./panels/CustomerQRPanel.tsx').then((m) => ({ default: m.CustomerQRPanel })));
+const InventoryPanel = lazy(() => import('./panels/InventoryPanel.tsx').then((m) => ({ default: m.InventoryPanel })));
+const KitchenKDSPanel = lazy(() => import('./panels/KitchenKDSPanel.tsx').then((m) => ({ default: m.KitchenKDSPanel })));
+const OwnerAdminPanel = lazy(() => import('./panels/OwnerAdminPanel.tsx').then((m) => ({ default: m.OwnerAdminPanel })));
+const ReportsPanel = lazy(() => import('./panels/ReportsPanel.tsx').then((m) => ({ default: m.ReportsPanel })));
+const SuperAdminPanel = lazy(() => import('./panels/SuperAdminPanel.tsx').then((m) => ({ default: m.SuperAdminPanel })));
 
 function defaultPanelForRole(role: StaffUser['role']): PanelKey {
   if (role === 'super_admin') return 'super_admin';
   if (role === 'captain') return 'captain';
   if (role === 'kitchen') return 'kitchen';
   return 'cashier';
+}
+
+function PanelLoader() {
+  return (
+    <div className="flex min-h-[260px] items-center justify-center text-sm text-slate-500 dark:text-slate-400">
+      Loading workspace...
+    </div>
+  );
 }
 
 export default function App() {
@@ -95,16 +104,18 @@ export default function App() {
 
   if (qrMode) {
     return (
-      <CustomerQRPanel
-        tableCode={qrMode.tableCode}
-        sessionToken={qrMode.sessionToken}
-        lang={lang}
-        onLangChange={setLang}
-        onExit={() => {
-          setQrMode(null);
-          window.history.replaceState({}, '', '/');
-        }}
-      />
+      <Suspense fallback={<PanelLoader />}>
+        <CustomerQRPanel
+          tableCode={qrMode.tableCode}
+          sessionToken={qrMode.sessionToken}
+          lang={lang}
+          onLangChange={setLang}
+          onExit={() => {
+            setQrMode(null);
+            window.history.replaceState({}, '', '/');
+          }}
+        />
+      </Suspense>
     );
   }
 
@@ -133,18 +144,20 @@ export default function App() {
       onOpenCustomerQr={() => setQrMode({ tableCode: 'T1', sessionToken: 'SES-T1-LIVE' })}
       onLogout={handleLogout}
     >
-      {activePanel === 'cashier' && <CashierPOSPanel user={user} branchId={activeBranchId} lang={lang} />}
-      {activePanel === 'captain' && <CaptainPanel user={user} branchId={activeBranchId} lang={lang} />}
-      {activePanel === 'kitchen' && <KitchenKDSPanel branchId={activeBranchId} />}
-      {activePanel === 'inventory' && <InventoryPanel branchId={activeBranchId} />}
-      {activePanel === 'reports' && <ReportsPanel branchId={activeBranchId} />}
-      {activePanel === 'admin' && (
-        <OwnerAdminPanel
-          branchId={activeBranchId}
-          onOpenCustomerQr={(code, token) => setQrMode({ tableCode: code, sessionToken: token })}
-        />
-      )}
-      {activePanel === 'super_admin' && <SuperAdminPanel />}
+      <Suspense fallback={<PanelLoader />}>
+        {activePanel === 'cashier' && <CashierPOSPanel user={user} branchId={activeBranchId} lang={lang} />}
+        {activePanel === 'captain' && <CaptainPanel user={user} branchId={activeBranchId} lang={lang} />}
+        {activePanel === 'kitchen' && <KitchenKDSPanel branchId={activeBranchId} />}
+        {activePanel === 'inventory' && <InventoryPanel branchId={activeBranchId} />}
+        {activePanel === 'reports' && <ReportsPanel branchId={activeBranchId} />}
+        {activePanel === 'admin' && (
+          <OwnerAdminPanel
+            branchId={activeBranchId}
+            onOpenCustomerQr={(code, token) => setQrMode({ tableCode: code, sessionToken: token })}
+          />
+        )}
+        {activePanel === 'super_admin' && <SuperAdminPanel />}
+      </Suspense>
     </Shell>
   );
 }

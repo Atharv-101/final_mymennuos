@@ -8,7 +8,12 @@ import { initSchema } from './server/db/database.ts';
 import { seedDatabase } from './server/db/seed.ts';
 import { createAdminApiRouter } from './server/routes/adminApi.ts';
 import { createCoreApiRouter } from './server/routes/api.ts';
-import { createDatabaseBackup, listDatabaseBackups } from './server/services/syncService.ts';
+import {
+  createDatabaseBackup,
+  getSyncStatus,
+  listDatabaseBackups,
+  startBackgroundSyncWorker,
+} from './server/services/syncService.ts';
 
 async function startServer() {
   // Initialize SQLite WAL schema & seed sample restaurant data on first run
@@ -21,6 +26,9 @@ async function startServer() {
       console.error('Initial backup skipped:', err);
     });
   }
+
+  // Start optional background PostgreSQL sync worker (operates offline-first if unconfigured)
+  startBackgroundSyncWorker();
 
   const app = express();
   const server = http.createServer(app);
@@ -50,12 +58,17 @@ async function startServer() {
     });
   });
 
-  // Health probe
+  // Health probe (never exposes secrets)
   app.get('/api/health', (_req, res) => {
+    const sync = getSyncStatus(null);
     res.json({
       status: 'ok',
       service: 'MyMenuOS Local Server',
       vendor: 'ATH Innovations',
+      offlineFirst: true,
+      sqliteMode: sync.sqliteMode,
+      cloudSyncMode: sync.syncMode,
+      localNetworkUrls: sync.localNetworkUrls,
       uptime: Math.floor(process.uptime()),
     });
   });
@@ -88,7 +101,7 @@ async function startServer() {
 
   const port = Number(process.env.PORT || 3000);
   server.listen(port, '0.0.0.0', () => {
-    console.log(`MyMenuOS Server listening on http://0.0.0.0:${port}`);
+    console.log(`MyMenuOS Offline-First Server listening on http://0.0.0.0:${port}`);
   });
 }
 

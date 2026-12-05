@@ -1073,6 +1073,7 @@ export function createCoreApiRouter(io: SocketIOServer): Router {
         splitLabel: z.string().max(60).optional().default(''),
         splitItemIds: z.array(z.string()).optional(),
         releaseTable: z.boolean().optional().default(true),
+        idempotencyKey: z.string().max(80).optional(),
       })
       .safeParse(req.body);
 
@@ -1083,6 +1084,16 @@ export function createCoreApiRouter(io: SocketIOServer): Router {
 
     const { restaurantId, branchId } = getEffectiveTenant(req);
     const data = parsed.data;
+
+    if (data.idempotencyKey) {
+      const existingInvoice = db
+        .prepare(`SELECT * FROM invoices WHERE idempotency_key = ? AND restaurant_id = ?`)
+        .get(data.idempotencyKey, restaurantId);
+      if (existingInvoice) {
+        res.status(200).json({ invoice: existingInvoice, deduplicated: true });
+        return;
+      }
+    }
 
     const order = db
       .prepare(
@@ -1197,8 +1208,8 @@ export function createCoreApiRouter(io: SocketIOServer): Router {
           id, invoice_number, order_id, restaurant_id, branch_id, table_id, cashier_id,
           customer_name, customer_phone, subtotal, discount_type, discount_value, discount_amount,
           cgst_amount, sgst_amount, gst_rate, service_charge, round_off, grand_total,
-          paid_amount, balance_due, payment_status, payment_breakdown_json, split_label, items_snapshot_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          paid_amount, balance_due, payment_status, payment_breakdown_json, split_label, items_snapshot_json, idempotency_key
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         invoiceId,
         invoiceNumber,
@@ -1224,7 +1235,8 @@ export function createCoreApiRouter(io: SocketIOServer): Router {
         paymentStatus,
         JSON.stringify(data.payments),
         data.splitLabel,
-        JSON.stringify(itemsSnapshot)
+        JSON.stringify(itemsSnapshot),
+        data.idempotencyKey || null
       );
 
       // Update open cashier shift collections

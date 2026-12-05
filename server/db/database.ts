@@ -1,5 +1,5 @@
-import Database from 'better-sqlite3';
 import fs from 'fs';
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import path from 'path';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -9,7 +9,81 @@ const DB_PATH = path.resolve(process.cwd(), process.env.SQLITE_DB_PATH || './dat
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
 fs.mkdirSync(BACKUP_DIR, { recursive: true });
 
-export const db = new Database(DB_PATH);
+const rawDb = new DatabaseSync(DB_PATH);
+
+function normalizeParams(args: unknown[]): SQLInputValue[] {
+  return args.map((v) => {
+    if (v === undefined || v === null) return null;
+    if (typeof v === 'boolean') return v ? 1 : 0;
+    if (typeof v === 'number' || typeof v === 'string' || typeof v === 'bigint' || v instanceof Uint8Array) {
+      return v;
+    }
+    return String(v);
+  });
+}
+
+function toPlainObject<T>(row: T): T {
+  if (row && typeof row === 'object') {
+    return { ...(row as Record<string, unknown>) } as T;
+  }
+  return row;
+}
+
+let txDepth = 0;
+
+export const db = {
+  exec(sql: string): void {
+    rawDb.exec(sql);
+  },
+  prepare(sql: string) {
+    const stmt = rawDb.prepare(sql);
+    return {
+      run(...args: unknown[]) {
+        return stmt.run(...normalizeParams(args));
+      },
+      get(...args: unknown[]) {
+        return toPlainObject(stmt.get(...normalizeParams(args)));
+      },
+      all(...args: unknown[]) {
+        return stmt.all(...normalizeParams(args)).map((r) => toPlainObject(r));
+      },
+    };
+  },
+  pragma(sql: string, opts?: { simple?: boolean }): unknown {
+    const rows = rawDb.prepare(`PRAGMA ${sql}`).all() as Record<string, unknown>[];
+    if (opts?.simple) {
+      const first = rows[0];
+      return first ? Object.values(first)[0] : undefined;
+    }
+    return rows.map((r) => toPlainObject(r));
+  },
+  transaction<T extends (...args: never[]) => unknown>(fn: T): T {
+    return ((...args: Parameters<T>): ReturnType<T> => {
+      const isOuter = txDepth === 0;
+      const sp = `sp_${txDepth}`;
+      txDepth += 1;
+      rawDb.exec(isOuter ? 'BEGIN IMMEDIATE' : `SAVEPOINT ${sp}`);
+      try {
+        const result = fn(...args);
+        rawDb.exec(isOuter ? 'COMMIT' : `RELEASE SAVEPOINT ${sp}`);
+        return result as ReturnType<T>;
+      } catch (err) {
+        rawDb.exec(isOuter ? 'ROLLBACK' : `ROLLBACK TO SAVEPOINT ${sp}`);
+        throw err;
+      } finally {
+        txDepth -= 1;
+      }
+    }) as T;
+  },
+  async backup(destPath: string): Promise<void> {
+    const resolved = path.resolve(destPath);
+    if (fs.existsSync(resolved)) {
+      fs.unlinkSync(resolved);
+    }
+    const escaped = resolved.replace(/'/g, "''");
+    rawDb.exec(`VACUUM INTO '${escaped}'`);
+  },
+};
 
 // Enable WAL mode and production SQLite pragmas for offline-first crash resilience
 db.pragma('journal_mode = WAL');
@@ -450,6 +524,18 @@ export function initSchema(): void {
     CREATE INDEX IF NOT EXISTS idx_sync_outbox_status ON sync_outbox(status);
     CREATE INDEX IF NOT EXISTS idx_print_jobs_status ON print_jobs(status);
   `);
+
+  // Non-destructive schema evolution for existing local SQLite databases
+  const ensureColumn = (table: string, column: string, definition: string) => {
+    const cols = db.pragma(`table_info(${table})`) as { name: string }[];
+    if (!cols.some((c) => c.name === column)) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    }
+  };
+  ensureColumn('sync_outbox', 'idempotency_key', 'TEXT');
+  ensureColumn('invoices', 'idempotency_key', 'TEXT');
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_sync_outbox_idempotency ON sync_outbox(idempotency_key) WHERE idempotency_key IS NOT NULL`);
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_idempotency ON invoices(idempotency_key) WHERE idempotency_key IS NOT NULL`);
 }
 
 export function getDbPath(): string {

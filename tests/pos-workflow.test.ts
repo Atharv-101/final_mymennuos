@@ -4,6 +4,7 @@ import { seedDatabase } from '../server/db/seed.ts';
 import { verifySecret } from '../server/auth/auth.ts';
 import { buildKotPayload, buildInvoicePayload } from '../server/services/printerService.ts';
 import { deductInventoryForItems } from '../server/services/inventoryService.ts';
+import { getSyncStatus, queueSyncEvent, runCloudSync } from '../server/services/syncService.ts';
 
 async function runTests() {
   console.log('Running MyMenuOS Core Integration Tests...');
@@ -80,6 +81,35 @@ async function runTests() {
   // Restore test deduction
   db.prepare(`UPDATE ingredients SET current_stock = ? WHERE id = 'ing_paneer'`).run(before);
   db.prepare(`DELETE FROM inventory_logs WHERE reference_id = 'ord_test_deduct'`).run();
+
+  // 6. Verify offline-first sync status & idempotency deduplication
+  const syncKey = `test_dedupe_${Date.now()}`;
+  queueSyncEvent({
+    restaurantId: 'rest_spiceroute',
+    entityType: 'order',
+    entityId: 'ord_test_dedupe',
+    operation: 'create',
+    payload: { orderNumber: 'ORD-TEST' },
+    idempotencyKey: syncKey,
+  });
+  queueSyncEvent({
+    restaurantId: 'rest_spiceroute',
+    entityType: 'order',
+    entityId: 'ord_test_dedupe',
+    operation: 'create',
+    payload: { orderNumber: 'ORD-TEST' },
+    idempotencyKey: syncKey,
+  });
+  const dupCount = (
+    db.prepare(`SELECT COUNT(*) as c FROM sync_outbox WHERE idempotency_key = ?`).get(syncKey) as { c: number }
+  ).c;
+  assert.equal(dupCount, 1, 'Sync outbox must deduplicate identical idempotency keys');
+  db.prepare(`DELETE FROM sync_outbox WHERE idempotency_key = ?`).run(syncKey);
+
+  const syncStatus = getSyncStatus('rest_spiceroute');
+  assert.equal(syncStatus.sqliteMode, 'WAL', 'Sync status must confirm SQLite WAL mode');
+  const syncRun = await runCloudSync('rest_spiceroute');
+  assert.equal(typeof syncRun.message, 'string', 'Cloud sync must return gracefully even when offline/unconfigured');
 
   console.log('All MyMenuOS integration assertions passed!');
 }

@@ -4,7 +4,8 @@ let socketInstance: Socket | null = null;
 
 export function getSocket(): Socket {
   if (!socketInstance) {
-    socketInstance = io({
+    const apiBase = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+    socketInstance = io(apiBase || undefined, {
       path: '/socket.io',
       autoConnect: true,
       reconnection: true,

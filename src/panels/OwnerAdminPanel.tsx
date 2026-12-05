@@ -86,10 +86,10 @@ export function OwnerAdminPanel({ branchId, onOpenCustomerQr }: Props) {
       apiFetch<{ printers: PrinterConfig[] }>(`/api/printers?branchId=${encodeURIComponent(branchId)}`),
     ]);
     setOverview(ov);
-    setCategories(menuRes.categories);
-    setMenuItems(menuRes.items);
-    setTables(tblRes.tables);
-    setPrinters(prtRes.printers);
+    setCategories(Array.isArray(menuRes?.categories) ? menuRes.categories : []);
+    setMenuItems(Array.isArray(menuRes?.items) ? menuRes.items : []);
+    setTables(Array.isArray(tblRes?.tables) ? tblRes.tables : []);
+    setPrinters(Array.isArray(prtRes?.printers) ? prtRes.printers : []);
     if (ov.restaurant) {
       setSettingsForm({
         name: ov.restaurant.name,

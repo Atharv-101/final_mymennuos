@@ -39,9 +39,9 @@ export function KitchenKDSPanel({ branchId }: Props) {
         apiFetch<{ printers: PrinterConfig[] }>(`/api/printers?branchId=${encodeURIComponent(branchId)}`),
         apiFetch<{ jobs: PrintJob[] }>(`/api/print-jobs?branchId=${encodeURIComponent(branchId)}`),
       ]);
-      setKots(kotRes.kots);
-      setPrinters(prtRes.printers);
-      setPrintJobs(jobRes.jobs);
+      setKots(Array.isArray(kotRes?.kots) ? kotRes.kots : []);
+      setPrinters(Array.isArray(prtRes?.printers) ? prtRes.printers : []);
+      setPrintJobs(Array.isArray(jobRes?.jobs) ? jobRes.jobs : []);
     } catch (err: unknown) {
       showToast(err instanceof Error ? err.message : 'Failed to load kitchen queue');
     }

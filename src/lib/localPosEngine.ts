@@ -564,16 +564,46 @@ function emitLocalEvent(event: string, payload?: unknown): void {
 
 function loadState(): LocalState {
   if (cachedState) return cachedState;
+  const defaults = createInitialState();
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
-      cachedState = JSON.parse(raw) as LocalState;
+      const parsed = JSON.parse(raw) as Partial<LocalState>;
+      cachedState = {
+        ...defaults,
+        ...parsed,
+        restaurants: Array.isArray(parsed.restaurants) ? parsed.restaurants : defaults.restaurants,
+        branches: Array.isArray(parsed.branches) ? parsed.branches : defaults.branches,
+        users: Array.isArray(parsed.users) ? parsed.users : defaults.users,
+        categories: Array.isArray(parsed.categories) ? parsed.categories : defaults.categories,
+        menuItems: Array.isArray(parsed.menuItems) ? parsed.menuItems : defaults.menuItems,
+        tables: Array.isArray(parsed.tables) ? parsed.tables : defaults.tables,
+        orders: Array.isArray(parsed.orders) ? parsed.orders : defaults.orders,
+        orderItems: Array.isArray(parsed.orderItems) ? parsed.orderItems : defaults.orderItems,
+        kots: Array.isArray(parsed.kots) ? parsed.kots : defaults.kots,
+        printJobs: Array.isArray(parsed.printJobs) ? parsed.printJobs : defaults.printJobs,
+        printers: Array.isArray(parsed.printers) ? parsed.printers : defaults.printers,
+        serviceRequests: Array.isArray(parsed.serviceRequests) ? parsed.serviceRequests : defaults.serviceRequests,
+        invoices: Array.isArray(parsed.invoices) ? parsed.invoices : defaults.invoices,
+        shifts: Array.isArray(parsed.shifts) ? parsed.shifts : defaults.shifts,
+        ingredients: Array.isArray(parsed.ingredients) ? parsed.ingredients : defaults.ingredients,
+        recipes: Array.isArray(parsed.recipes) ? parsed.recipes : defaults.recipes,
+        invLogs: Array.isArray(parsed.invLogs) ? parsed.invLogs : defaults.invLogs,
+        suppliers: Array.isArray(parsed.suppliers) ? parsed.suppliers : defaults.suppliers,
+        purchaseOrders: Array.isArray(parsed.purchaseOrders) ? parsed.purchaseOrders : defaults.purchaseOrders,
+        savedReports: Array.isArray(parsed.savedReports) ? parsed.savedReports : defaults.savedReports,
+        expenses: Array.isArray(parsed.expenses) ? parsed.expenses : defaults.expenses,
+        reservations: Array.isArray(parsed.reservations) ? parsed.reservations : defaults.reservations,
+        customers: Array.isArray(parsed.customers) ? parsed.customers : defaults.customers,
+        tickets: Array.isArray(parsed.tickets) ? parsed.tickets : defaults.tickets,
+        auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : defaults.auditLogs,
+      };
       return cachedState;
     }
   } catch {
     // Fallback to initial seed
   }
-  cachedState = createInitialState();
+  cachedState = defaults;
   saveState(cachedState, false);
   return cachedState;
 }
@@ -884,8 +914,9 @@ export async function handleLocalApiRequest<T>(rawPath: string, options: Request
     const code = decodeURIComponent(qrMatch[1]).toUpperCase();
     const tbl = state.tables.find((t) => t.code.toUpperCase() === code);
     if (!tbl) throw new Error('Table not found');
-    const rest = state.restaurants.find((r) => r.id === tbl.restaurant_id)!;
+    const rest = state.restaurants.find((r) => r.id === tbl.restaurant_id) || state.restaurants[0];
     const branch = state.branches.find((b) => b.id === tbl.branch_id);
+    const captain = state.users.find((u) => u.id === tbl.captain_id);
     const tokenParam = params.get('session') || '';
     const sessionActive = Boolean(
       tbl.active_session_token &&
@@ -894,20 +925,43 @@ export async function handleLocalApiRequest<T>(rawPath: string, options: Request
         (!tokenParam || tokenParam === tbl.active_session_token)
     );
     const activeOrder = state.orders.find((o) => o.table_id === tbl.id && o.status === 'active') || null;
-    const items = activeOrder ? state.orderItems.filter((i) => i.order_id === activeOrder.id) : [];
-    const activeItems = items.filter((i) => i.status !== 'cancelled');
-    const subtotal = Number(activeItems.reduce((s, i) => s + i.quantity * (i.unit_price + (i.addons_total || 0)), 0).toFixed(2));
-    const gst = Number(((subtotal * rest.gst_rate) / 100).toFixed(2));
+    const orderItems = activeOrder ? state.orderItems.filter((i) => i.order_id === activeOrder.id) : [];
+    const kots: KotTicket[] = activeOrder
+      ? state.kots
+          .filter((k) => k.order_id === activeOrder.id)
+          .map((k) => ({ ...k, items: orderItems.filter((oi) => oi.kot_id === k.id) }))
+      : [];
+    const pendingRequests = state.serviceRequests.filter((sr) => sr.table_id === tbl.id && sr.status === 'pending');
+    const categories = state.categories.filter((c) => c.restaurant_id === rest.id);
+    const menuItems = state.menuItems
+      .filter((m) => m.restaurant_id === rest.id && m.is_available)
+      .map((m) => ({
+        ...m,
+        category_name: categories.find((c) => c.id === m.category_id)?.name || 'Menu',
+      }));
+
     return {
-      restaurant: { name: rest.name, address: rest.address, phone: rest.phone, gst_rate: rest.gst_rate },
-      branch: branch || { name: 'Main Branch' },
-      table: { id: tbl.id, code: tbl.code, name: tbl.name, status: tbl.status, floor_zone: tbl.floor_zone },
-      sessionActive,
-      categories: state.categories.filter((c) => c.restaurant_id === rest.id),
-      menu: state.menuItems.filter((m) => m.restaurant_id === rest.id && m.is_available),
-      activeOrder,
-      orderItems: items,
-      runningBill: { subtotal, gst, total: Math.round(subtotal + gst) },
+      table: {
+        id: tbl.id,
+        code: tbl.code,
+        name: tbl.name,
+        floor_zone: tbl.floor_zone,
+        status: tbl.status,
+        captain_name: captain?.name || null,
+        restaurant_name: rest.name,
+        restaurant_address: rest.address,
+        branch_name: branch?.name || 'Main Branch',
+        gst_rate: rest.gst_rate,
+        service_charge_rate: rest.service_charge_rate,
+        session_active: sessionActive,
+        session_token: tbl.active_session_token,
+      },
+      categories,
+      items: menuItems,
+      activeOrder: activeOrder ? { id: activeOrder.id, order_number: activeOrder.order_number } : null,
+      orderItems,
+      kots,
+      pendingRequests,
     } as T;
   }
 
@@ -960,7 +1014,14 @@ export async function handleLocalApiRequest<T>(rawPath: string, options: Request
     return { tables: buildHydratedTables(state, branchId) } as T;
   }
 
-  const openTblMatch = pathname.match(/^\/api\/tables\/([^/]+)\/open$/);
+  if (pathname === '/api/service-requests' && method === 'GET') {
+    const requests = state.serviceRequests.filter(
+      (sr) => sr.restaurant_id === restId && sr.branch_id === branchId && sr.status === 'pending'
+    );
+    return { requests } as T;
+  }
+
+  const openTblMatch = pathname.match(/^\/api\/tables\/([^/]+)\/(open|open-session)$/);
   if (openTblMatch && method === 'POST') {
     const tbl = state.tables.find((t) => t.id === openTblMatch[1]);
     if (!tbl) throw new Error('Table not found');
@@ -988,9 +1049,12 @@ export async function handleLocalApiRequest<T>(rawPath: string, options: Request
     return { table: tbl } as T;
   }
 
-  if (pathname === '/api/tables/transfer' && method === 'POST') {
-    const fromTbl = state.tables.find((t) => t.id === body.fromTableId);
-    const toTbl = state.tables.find((t) => t.id === body.toTableId);
+  const transferPathMatch = pathname.match(/^\/api\/tables\/([^/]+)\/transfer$/);
+  if ((pathname === '/api/tables/transfer' || transferPathMatch) && method === 'POST') {
+    const fromId = transferPathMatch ? transferPathMatch[1] : body.fromTableId;
+    const toId = body.targetTableId || body.toTableId;
+    const fromTbl = state.tables.find((t) => t.id === fromId);
+    const toTbl = state.tables.find((t) => t.id === toId);
     if (!fromTbl || !toTbl) throw new Error('Table not found');
     const ord = state.orders.find((o) => o.table_id === fromTbl.id && o.status === 'active');
     if (ord) {
@@ -1014,9 +1078,11 @@ export async function handleLocalApiRequest<T>(rawPath: string, options: Request
     return { ok: true } as T;
   }
 
-  if (pathname === '/api/tables/merge' && method === 'POST') {
+  const mergePathMatch = pathname.match(/^\/api\/tables\/([^/]+)\/merge$/);
+  if ((pathname === '/api/tables/merge' || mergePathMatch) && method === 'POST') {
+    const tgtId = mergePathMatch ? mergePathMatch[1] : body.targetTableId;
     const src = state.tables.find((t) => t.id === body.sourceTableId);
-    const tgt = state.tables.find((t) => t.id === body.targetTableId);
+    const tgt = state.tables.find((t) => t.id === tgtId);
     if (!src || !tgt) throw new Error('Table not found');
     const srcOrd = state.orders.find((o) => o.table_id === src.id && o.status === 'active');
     const tgtOrd = state.orders.find((o) => o.table_id === tgt.id && o.status === 'active');
@@ -1035,6 +1101,64 @@ export async function handleLocalApiRequest<T>(rawPath: string, options: Request
     src.status = 'available';
     src.active_session_token = null;
     src.occupied_at = null;
+    saveState(state);
+    emitLocalEvent('tables:updated');
+    return { ok: true } as T;
+  }
+
+  const splitPathMatch = pathname.match(/^\/api\/tables\/([^/]+)\/split$/);
+  if (splitPathMatch && method === 'POST') {
+    const srcTbl = state.tables.find((t) => t.id === splitPathMatch[1]);
+    const tgtTbl = state.tables.find((t) => t.id === body.targetTableId);
+    const itemIds = Array.isArray(body.orderItemIds) ? (body.orderItemIds as string[]) : [];
+    if (!srcTbl || !tgtTbl || itemIds.length === 0) throw new Error('Invalid split request');
+    let tgtOrd = state.orders.find((o) => o.table_id === tgtTbl.id && o.status === 'active');
+    if (!tgtOrd) {
+      state.seq += 1;
+      tgtOrd = {
+        id: nextId('ord'),
+        order_number: `ORD-${1000 + state.seq}`,
+        restaurant_id: tgtTbl.restaurant_id,
+        branch_id: tgtTbl.branch_id,
+        table_id: tgtTbl.id,
+        captain_id: currentUser?.id || srcTbl.captain_id,
+        order_type: 'dine_in',
+        source: 'captain',
+        customer_name: 'Split Guest',
+        customer_phone: '',
+        status: 'active',
+        notes: `Split from ${srcTbl.code}`,
+        created_at: new Date().toISOString(),
+      };
+      state.orders.unshift(tgtOrd);
+      tgtTbl.status = 'occupied';
+      tgtTbl.captain_id = currentUser?.id || srcTbl.captain_id;
+      tgtTbl.active_session_token = `SES-${tgtTbl.code}-SPLIT`;
+      tgtTbl.occupied_at = new Date().toISOString();
+    }
+    state.orderItems.filter((oi) => itemIds.includes(oi.id)).forEach((oi) => (oi.order_id = tgtOrd!.id));
+    saveState(state);
+    emitLocalEvent('tables:updated');
+    return { ok: true } as T;
+  }
+
+  const reqBillMatch = pathname.match(/^\/api\/tables\/([^/]+)\/request-bill$/);
+  if (reqBillMatch && method === 'POST') {
+    const tbl = state.tables.find((t) => t.id === reqBillMatch[1]);
+    if (!tbl) throw new Error('Table not found');
+    tbl.status = 'bill_requested';
+    state.serviceRequests.unshift({
+      id: nextId('sr'),
+      restaurant_id: tbl.restaurant_id,
+      branch_id: tbl.branch_id,
+      table_id: tbl.id,
+      table_code: tbl.code,
+      table_name: tbl.name,
+      request_type: 'request_bill',
+      message: 'Final bill requested by captain',
+      status: 'pending',
+      created_at: new Date().toISOString(),
+    });
     saveState(state);
     emitLocalEvent('tables:updated');
     return { ok: true } as T;
@@ -1076,8 +1200,10 @@ export async function handleLocalApiRequest<T>(rawPath: string, options: Request
   }
 
   const cancelItemMatch = pathname.match(/^\/api\/order-items\/([^/]+)\/cancel$/);
-  if (cancelItemMatch && method === 'POST') {
-    const oi = state.orderItems.find((i) => i.id === cancelItemMatch[1]);
+  const cancelOrderItemMatch = pathname.match(/^\/api\/orders\/([^/]+)\/cancel-item$/);
+  if ((cancelItemMatch || cancelOrderItemMatch) && method === 'POST') {
+    const targetItemId = cancelItemMatch ? cancelItemMatch[1] : body.orderItemId;
+    const oi = state.orderItems.find((i) => i.id === targetItemId);
     if (!oi) throw new Error('Order item not found');
     if (!['owner', 'manager', 'super_admin'].includes(currentUser?.role || '') && body.managerPin !== '1234') {
       throw new Error('Manager PIN required (Demo PIN: 1234)');
@@ -1085,15 +1211,24 @@ export async function handleLocalApiRequest<T>(rawPath: string, options: Request
     oi.status = 'cancelled';
     oi.cancel_reason = body.reason || 'Cancelled by staff';
     oi.cancelled_by = currentUser?.name || 'Staff';
+    state.seq += 1;
+    const cancelKotNumber = `CKOT-${state.seq}`;
     saveState(state);
     emitLocalEvent('tables:updated');
     emitLocalEvent('kds:updated');
-    return { ok: true } as T;
+    return { ok: true, cancelKotNumber } as T;
   }
 
-  if (pathname === '/api/kds' && method === 'GET') {
+  if ((pathname === '/api/kds' || pathname === '/api/kots') && method === 'GET') {
+    const includeServed = params.get('includeServed') === 'true';
     const kots: KotTicket[] = state.kots
-      .filter((k) => k.restaurant_id === restId && k.branch_id === branchId && k.status !== 'served' && k.status !== 'cancelled')
+      .filter(
+        (k) =>
+          k.restaurant_id === restId &&
+          k.branch_id === branchId &&
+          k.status !== 'cancelled' &&
+          (includeServed || k.status !== 'served')
+      )
       .map((k) => ({
         ...k,
         elapsed_seconds: Math.max(1, Math.floor((Date.now() - new Date(k.created_at).getTime()) / 1000)),
@@ -1104,9 +1239,9 @@ export async function handleLocalApiRequest<T>(rawPath: string, options: Request
     return { kots, printers } as T;
   }
 
-  const kdsStatusMatch = pathname.match(/^\/api\/kds\/([^/]+)\/status$/);
+  const kdsStatusMatch = pathname.match(/^\/api\/(kds|kots)\/([^/]+)\/status$/);
   if (kdsStatusMatch && method === 'PATCH') {
-    const kot = state.kots.find((k) => k.id === kdsStatusMatch[1]);
+    const kot = state.kots.find((k) => k.id === kdsStatusMatch[2]);
     if (!kot) throw new Error('KOT not found');
     kot.status = body.status;
     state.orderItems.filter((oi) => oi.kot_id === kot.id && oi.status !== 'cancelled').forEach((oi) => (oi.status = body.status));
@@ -1136,7 +1271,7 @@ export async function handleLocalApiRequest<T>(rawPath: string, options: Request
       job.printed_at = new Date().toISOString();
     }
     saveState(state);
-    return { ok: true, job } as T;
+    return { ok: true, status: 'printed', job } as T;
   }
 
   // ---------------- BILLING & SHIFTS ----------------
@@ -1279,7 +1414,7 @@ export async function handleLocalApiRequest<T>(rawPath: string, options: Request
     return { ok: true, invoice: inv } as T;
   }
 
-  if (pathname === '/api/shifts' && method === 'GET') {
+  if ((pathname === '/api/shifts' || pathname === '/api/shifts/current') && method === 'GET') {
     const list = state.shifts.filter((s) => s.branch_id === branchId);
     return { currentShift: list.find((s) => s.status === 'open') || null, history: list } as T;
   }
@@ -1614,9 +1749,9 @@ export async function handleLocalApiRequest<T>(rawPath: string, options: Request
     return { table: tbl } as T;
   }
 
-  const qrGenMatch = pathname.match(/^\/api\/tables-admin\/([^/]+)\/qr$/);
+  const qrGenMatch = pathname.match(/^\/api\/(tables-admin|tables)\/([^/]+)\/qr$/);
   if (qrGenMatch && method === 'GET') {
-    const tbl = state.tables.find((t) => t.id === qrGenMatch[1]);
+    const tbl = state.tables.find((t) => t.id === qrGenMatch[2]);
     if (!tbl) throw new Error('Table not found');
     const qrUrl = `${window.location.origin}/?qr=${encodeURIComponent(tbl.code)}${tbl.active_session_token ? `&session=${encodeURIComponent(tbl.active_session_token)}` : ''}`;
     const dataUrl = await QRCode.toDataURL(qrUrl, { width: 280, margin: 2 });
@@ -2053,10 +2188,12 @@ function createOrAppendOrder(
     byDept.set(mi.department, list);
   }
 
+  const createdKots: { kotId: string; kotNumber: string; department: string }[] = [];
   for (const [dept, lines] of byDept.entries()) {
     state.seq += 1;
     const kotId = nextId('kot');
     const kotNum = `KOT-${state.seq}`;
+    createdKots.push({ kotId, kotNumber: kotNum, department: dept });
     state.kots.unshift({
       id: kotId,
       kot_number: kotNum,
@@ -2138,5 +2275,6 @@ function createOrAppendOrder(
   saveState(state);
   emitLocalEvent('tables:updated');
   emitLocalEvent('kds:updated');
-  return { orderId: order.id, orderNumber: order.order_number };
+  if (tbl) emitLocalEvent('table:updated');
+  return { orderId: order.id, orderNumber: order.order_number, kots: createdKots };
 }

@@ -63,10 +63,10 @@ export function CaptainPanel({ user, branchId, lang }: Props) {
         apiFetch<{ requests: ServiceRequest[] }>(`/api/service-requests?branchId=${encodeURIComponent(branchId)}`),
         apiFetch<{ categories: Category[]; items: MenuItem[] }>(`/api/menu?branchId=${encodeURIComponent(branchId)}`),
       ]);
-      setTables(tblRes.tables);
-      setRequests(reqRes.requests);
-      setCategories(menuRes.categories);
-      setMenuItems(menuRes.items);
+      setTables(Array.isArray(tblRes?.tables) ? tblRes.tables : []);
+      setRequests(Array.isArray(reqRes?.requests) ? reqRes.requests : []);
+      setCategories(Array.isArray(menuRes?.categories) ? menuRes.categories : []);
+      setMenuItems(Array.isArray(menuRes?.items) ? menuRes.items : []);
     } catch (err: unknown) {
       showToast(err instanceof Error ? err.message : 'Failed to load floor data');
     }

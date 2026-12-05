@@ -95,12 +95,12 @@ export function InventoryPanel({ branchId }: Props) {
       }>(`/api/inventory?branchId=${encodeURIComponent(branchId)}`),
       apiFetch<{ items: MenuItem[] }>(`/api/menu?branchId=${encodeURIComponent(branchId)}`),
     ]);
-    setIngredients(invRes.ingredients);
-    setRecipes(invRes.recipes);
-    setLogs(invRes.logs);
-    setSuppliers(invRes.suppliers);
-    setPurchaseOrders(invRes.purchaseOrders);
-    setMenuItems(menuRes.items);
+    setIngredients(Array.isArray(invRes?.ingredients) ? invRes.ingredients : []);
+    setRecipes(Array.isArray(invRes?.recipes) ? invRes.recipes : []);
+    setLogs(Array.isArray(invRes?.logs) ? invRes.logs : []);
+    setSuppliers(Array.isArray(invRes?.suppliers) ? invRes.suppliers : []);
+    setPurchaseOrders(Array.isArray(invRes?.purchaseOrders) ? invRes.purchaseOrders : []);
+    setMenuItems(Array.isArray(menuRes?.items) ? menuRes.items : []);
   }, [branchId]);
 
   useEffect(() => {

@@ -26,6 +26,22 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, { error: Error
     console.error('MyMenuOS runtime error:', error, info);
   }
 
+  handleHardReload = async () => {
+    try {
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.unregister().catch(() => {})));
+      }
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k).catch(() => {})));
+      }
+    } catch {
+      // Proceed with reload
+    }
+    window.location.reload();
+  };
+
   render() {
     if (this.state.error) {
       return (
@@ -36,7 +52,7 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, { error: Error
               {this.state.error.message}
             </p>
             <button
-              onClick={() => window.location.reload()}
+              onClick={this.handleHardReload}
               className="mt-4 w-full rounded-lg bg-slate-900 py-2.5 text-xs font-semibold text-white"
             >
               Reload Application

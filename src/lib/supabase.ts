@@ -4,8 +4,9 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 const DEFAULT_LOCAL_SUPABASE_URL = 'http://127.0.0.1:54321';
 const DEFAULT_LOCAL_SUPABASE_ANON_KEY = 'local-offline-first-anon-key';
 
-const envUrl = (import.meta.env.VITE_SUPABASE_URL || '').trim();
-const envAnonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
+const metaEnv = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
+const envUrl = (metaEnv?.VITE_SUPABASE_URL || '').trim();
+const envAnonKey = (metaEnv?.VITE_SUPABASE_ANON_KEY || '').trim();
 
 export const SUPABASE_URL =
   envUrl && /^https?:\/\//i.test(envUrl) ? envUrl : DEFAULT_LOCAL_SUPABASE_URL;

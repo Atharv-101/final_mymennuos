@@ -108,11 +108,11 @@ export function CashierPOSPanel({ user, branchId, lang }: Props) {
           `/api/shifts/current?branchId=${encodeURIComponent(branchId)}`
         ),
       ]);
-      setTables(tblRes.tables);
-      setMenuItems(menuRes.items);
-      setInvoices(invRes.invoices);
-      setCurrentShift(shfRes.currentShift);
-      setShiftHistory(shfRes.history);
+      setTables(Array.isArray(tblRes?.tables) ? tblRes.tables : []);
+      setMenuItems(Array.isArray(menuRes?.items) ? menuRes.items : []);
+      setInvoices(Array.isArray(invRes?.invoices) ? invRes.invoices : []);
+      setCurrentShift(shfRes?.currentShift ?? null);
+      setShiftHistory(Array.isArray(shfRes?.history) ? shfRes.history : []);
     } catch (err: unknown) {
       showToast(err instanceof Error ? err.message : 'Failed to sync POS');
     }

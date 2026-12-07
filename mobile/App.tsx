@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  BackHandler,
   FlatList,
   SafeAreaView,
   StyleSheet,
@@ -60,6 +61,17 @@ export default function App() {
       setError(err instanceof Error ? err.message : 'Unable to reach local server');
     }
   };
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (session) {
+        setSession(null);
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [session]);
 
   useEffect(() => {
     if (!session) return;
